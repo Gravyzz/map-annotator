@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MapMark — Инструмент разметки карт</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Unbounded:wght@300;500;700&display=swap');
+
+  :root {
+    --bg: #0e0f11;
+    --surface: #16181c;
+    --surface2: #1e2026;
+    --border: #2a2d35;
+    --accent: #e8ff47;
+    --accent2: #47b4ff;
+    --text: #e8eaf0;
+    --muted: #666a75;
+
+    --c0: #fbbf24;   /* дорога — жёлтый */
+    --c1: #4ade80;   /* трава — зелёный */
+    --c2: #f87171;   /* препятствие — красный */
+    --c3: #fb923c;   /* здание — оранжевый */
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 9px 18px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .logo {
+    font-family: 'Unbounded', sans-serif;
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--accent);
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+
+  .sep { width: 1px; height: 26px; background: var(--border); }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all .15s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
+  .btn.primary:hover { background: #d4eb3a; }
+
+  .info-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .info-chip span { color: var(--accent2); }
+
+  .workspace { display: flex; flex: 1; overflow: hidden; }
+
+  aside {
+    width: 196px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 13px 11px;
+    gap: 13px;
+  }
+
+  .section-title {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+
+  .brush-list { display: flex; flex-direction: column; gap: 3px; }
+
+  .brush-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all .12s;
+    text-align: left;
+    width: 100%;
+  }
+  .brush-btn:hover { background: var(--surface2); border-color: var(--border); }
+  .brush-btn.active { background: var(--surface2); border-color: var(--accent); color: var(--accent); }
+
+  .swatch { width: 15px; height: 15px; border-radius: 3px; flex-shrink: 0; }
+
+  .brush-size-wrap { display: flex; flex-direction: column; gap: 5px; }
+  .slider-row { display: flex; align-items: center; gap: 8px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .slider-val { font-size: 11px; color: var(--accent2); min-width: 24px; text-align: right; }
+
+  .tool-group { display: flex; flex-direction: column; gap: 4px; }
+
+  .canvas-wrap {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+    background: repeating-conic-gradient(#1a1c20 0% 25%, #16181c 0% 50%) 0 0 / 24px 24px;
+    cursor: crosshair;
+  }
+  .canvas-wrap.eraser-mode { cursor: cell; }
+
+  #viewport {
+    position: absolute;
+    top: 0; left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  #bgCanvas, #annotCanvas, #gridCanvas {
+    position: absolute; top: 0; left: 0;
+  }
+  #bgCanvas { image-rendering: auto; }
+  #annotCanvas { image-rendering: pixelated; }
+  #gridCanvas { pointer-events: none; image-rendering: pixelated; }
+
+  .overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.78);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+    backdrop-filter: blur(5px);
+  }
+  .overlay.hidden { display: none; }
+
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px 32px;
+    width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 17px;
+  }
+  .modal h2 { font-family: 'Unbounded', sans-serif; font-size: 16px; font-weight: 500; color: var(--accent); }
+  .modal p { font-size: 12px; color: var(--muted); line-height: 1.65; }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11px; color: var(--muted); }
+  .field input {
+    padding: 8px 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    outline: none;
+    transition: border-color .15s;
+  }
+  .field input:focus { border-color: var(--accent); }
+
+  .modal-row { display: flex; gap: 10px; justify-content: flex-end; }
+  .modal-or { text-align: center; color: var(--muted); font-size: 11px; }
+
+  .zoom-badge {
+    position: absolute; bottom: 14px; right: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--muted);
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  .progress-wrap {
+    position: absolute; bottom: 14px; left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 12px;
+    color: var(--accent2);
+    display: none;
+    z-index: 10;
+    white-space: nowrap;
+  }
+
+  input[type=file] { display: none; }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div class="overlay" id="uploadModal">
+  <div class="modal">
+    <h2>MapMark</h2>
+    <p>Загрузите изображение карты для начала разметки.</p>
+    <label class="btn primary" style="justify-content:center;cursor:pointer;" for="fileInput">
+      📂 Выбрать изображение
+    </label>
+    <input type="file" id="fileInput" accept="image/*">
+  </div>
+</div>
+
+<div class="overlay hidden" id="modeModal">
+  <div class="modal">
+    <h2>Разметка</h2>
+    <p>Загрузить существующую разметку или создать новую?</p>
+    <label class="btn" style="justify-content:center;cursor:pointer;" for="jsonInput">
+      📥 Загрузить JSON-разметку
+    </label>
+    <input type="file" id="jsonInput" accept=".json,application/json">
+    <div class="modal-or">— или создать новую —</div>
+    <div style="display:flex;gap:10px;">
+      <div class="field" style="flex:1">
+        <label>Строк (rows)</label>
+        <input type="number" id="inputRows" value="60" min="1" max="500">
+      </div>
+      <div class="field" style="flex:1">
+        <label>Столбцов (cols)</label>
+        <input type="number" id="inputCols" value="80" min="1" max="500">
+      </div>
+    </div>
+    <div class="field">
+      <label>Размер ячейки в JSON (px)</label>
+      <input type="number" id="inputCellSize" value="8" min="1" max="100">
+    </div>
+    <div style="display:flex;gap:10px;">
+      <div class="field" style="flex:1">
+        <label>Широта origin (lat)</label>
+        <input type="number" id="inputLat" value="56.4771" step="0.0001">
+      </div>
+      <div class="field" style="flex:1">
+        <label>Долгота origin (lng)</label>
+        <input type="number" id="inputLng" value="84.9480" step="0.0001">
+      </div>
+    </div>
+    <div class="modal-row">
+      <button class="btn primary" id="btnNewGrid">Создать новую сетку →</button>
+    </div>
+  </div>
+</div>
+
+<header>
+  <span class="logo">MapMark</span>
+  <div class="sep"></div>
+  <div class="info-chip">Строк: <span id="hRows">—</span></div>
+  <div class="info-chip">Столбцов: <span id="hCols">—</span></div>
+  <div class="info-chip">Ячейка: <span id="hCell">—</span>px</div>
+  <div class="sep"></div>
+  <button class="btn" id="btnAutoFill">⚡ Авто-разметка</button>
+  <button class="btn" id="btnClear" style="margin-left:auto">🗑 Очистить</button>
+  <button class="btn primary" id="btnSave">💾 Сохранить JSON</button>
+</header>
+
+<div class="workspace">
+  <aside>
+
+    <div>
+      <div class="section-title">Инструмент</div>
+      <div class="brush-list">
+        <button class="brush-btn" id="eraserBtn" data-tool="eraser">
+          <span class="swatch" style="background:var(--bg);border:1px dashed var(--border)"></span>Ластик (E)
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Кисть</div>
+      <div class="brush-list" id="brushList">
+        <button class="brush-btn active" data-val="0">
+          <span class="swatch" style="background:var(--c0)"></span>0 Дорога
+        </button>
+        <button class="brush-btn" data-val="1">
+          <span class="swatch" style="background:var(--c1)"></span>1 Трава
+        </button>
+        <button class="brush-btn" data-val="2">
+          <span class="swatch" style="background:var(--c2)"></span>2 Препятствие
+        </button>
+        <button class="brush-btn" data-val="3">
+          <span class="swatch" style="background:var(--c3)"></span>3 Здание
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Размер кисти</div>
+      <div class="brush-size-wrap">
+        <div class="slider-row">
+          <input type="range" id="brushSize" min="1" max="20" value="1">
+          <span class="slider-val" id="brushSizeVal">1</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Прозрачность слоя</div>
+      <div class="brush-size-wrap">
+        <div class="slider-row">
+          <input type="range" id="overlayOpacity" min="10" max="90" value="55">
+          <span class="slider-val" id="overlayOpacityVal">55%</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Навигация</div>
+      <div class="tool-group">
+        <button class="btn" id="btnZoomIn">＋ Приблизить</button>
+        <button class="btn" id="btnZoomOut">－ Отдалить</button>
+        <button class="btn" id="btnZoomFit">⊡ По размеру</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Подсказка</div>
+      <p style="font-size:11px;color:var(--muted);line-height:1.8">
+        🖱 Колесо — зум<br>
+        ПКМ / средняя — пан<br>
+        Space+drag — пан<br>
+        ЛКМ — рисовать<br>
+        E — ластик
+      </p>
+    </div>
+
+  </aside>
+
+  <div class="canvas-wrap" id="canvasWrap">
+    <div id="viewport">
+      <canvas id="bgCanvas"></canvas>
+      <canvas id="annotCanvas"></canvas>
+      <canvas id="gridCanvas"></canvas>
+    </div>
+    <div class="zoom-badge" id="zoomBadge">100%</div>
+    <div class="progress-wrap" id="progressWrap">⚡ Авто-разметка… <span id="progressPct"></span></div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════
+const state = {
+  rows:0, cols:0, cellSize:8,
+  originLat:56.4771, originLng:84.9480,
+  cells:[],
+  img:null,
+  currentBrush:0,
+  isEraser:false,
+  brushSize:1,
+  zoom:1, targetZoom:1,
+  panX:0, panY:0,
+  targetPanX:0, targetPanY:0,
+  zoomAnimId:null,
+  isPainting:false,
+  isPanning:false,
+  lastPan:{x:0,y:0},
+  spaceHeld:false,
+};
+
+const COLORS = {
+  0:'#fbbf24', // дорога — жёлтый
+  1:'#4ade80', // трава — зелёный
+  2:'#f87171', // препятствие — красный
+  3:'#fb923c', // здание — оранжевый
+};
+
+const bgCanvas    = document.getElementById('bgCanvas');
+const annotCanvas = document.getElementById('annotCanvas');
+const gridCanvas  = document.getElementById('gridCanvas');
+const bgCtx       = bgCanvas.getContext('2d');
+const annotCtx    = annotCanvas.getContext('2d');
+const gridCtx     = gridCanvas.getContext('2d');
+const viewport    = document.getElementById('viewport');
+const canvasWrap  = document.getElementById('canvasWrap');
+
+// ══════════════════════════════════════════
+//  FAST PIXEL BUFFER FOR ANNOTATIONS
+//  We keep a Uint8ClampedArray in memory and
+//  write directly to it — one putImageData
+//  per frame instead of thousands of fillRect.
+// ══════════════════════════════════════════
+let annotBuf = null;   // Uint8ClampedArray  (RGBA, canvas size)
+let annotW = 0, annotH = 0;
+
+// Precomputed per-label RGBA
+const COLOR_RGBA_TABLE = {};
+function buildColorTable() {
+  for (const [k,hex] of Object.entries(COLORS)) {
+    const r=parseInt(hex.slice(1,3),16);
+    const g=parseInt(hex.slice(3,5),16);
+    const b=parseInt(hex.slice(5,7),16);
+    COLOR_RGBA_TABLE[k]=[r,g,b,255];
+  }
+}
+
+// cell -> pixel rect mapping cache (avoids float recompute in hot loop)
+let cellPixX = null;  // Int32Array length cols+1
+let cellPixY = null;  // Int32Array length rows+1
+
+function buildCellPixCache() {
+  const cw = annotW / state.cols;
+  const ch = annotH / state.rows;
+  cellPixX = new Int32Array(state.cols+1);
+  cellPixY = new Int32Array(state.rows+1);
+  for (let c=0;c<=state.cols;c++) cellPixX[c]=Math.round(c*cw);
+  for (let r=0;r<=state.rows;r++) cellPixY[r]=Math.round(r*ch);
+}
+
+// Fill one cell in the pixel buffer (no canvas API calls)
+function bufferFillCell(row, col, rgba) {
+  const x0=cellPixX[col],  x1=cellPixX[col+1];
+  const y0=cellPixY[row],  y1=cellPixY[row+1];
+  const [cr,cg,cb,ca] = rgba;
+  for (let y=y0;y<y1;y++) {
+    let i=(y*annotW+x0)*4;
+    for (let x=x0;x<x1;x++,i+=4) {
+      annotBuf[i]=cr; annotBuf[i+1]=cg; annotBuf[i+2]=cb; annotBuf[i+3]=ca;
+    }
+  }
+}
+
+function bufferClearCell(row, col) {
+  const x0=cellPixX[col],  x1=cellPixX[col+1];
+  const y0=cellPixY[row],  y1=cellPixY[row+1];
+  for (let y=y0;y<y1;y++) {
+    let i=(y*annotW+x0)*4;
+    for (let x=x0;x<x1;x++,i+=4) {
+      annotBuf[i]=0; annotBuf[i+1]=0; annotBuf[i+2]=0; annotBuf[i+3]=0;
+    }
+  }
+}
+
+function flushAnnotBuf() {
+  const id = new ImageData(annotBuf, annotW, annotH);
+  annotCtx.putImageData(id, 0, 0);
+}
+
+// ══════════════════════════════════════════
+//  CANVAS
+// ══════════════════════════════════════════
+function initCanvases(w,h) {
+  [bgCanvas,annotCanvas,gridCanvas].forEach(c=>{c.width=w;c.height=h;});
+  annotW=w; annotH=h;
+  annotBuf=new Uint8ClampedArray(w*h*4); // all transparent
+  buildColorTable();
+  buildCellPixCache();
+}
+
+function drawBg() {
+  if (!state.img) return;
+  bgCtx.clearRect(0,0,bgCanvas.width,bgCanvas.height);
+  bgCtx.drawImage(state.img,0,0,bgCanvas.width,bgCanvas.height);
+}
+
+// Full redraw into pixel buffer — used on load/auto-fill
+function drawAnnotations() {
+  annotBuf.fill(0);
+  for (let r=0;r<state.rows;r++) {
+    for (let c=0;c<state.cols;c++) {
+      const v=state.cells[r][c];
+      if (v<0) continue;
+      bufferFillCell(r,c,COLOR_RGBA_TABLE[v]);
+    }
+  }
+  flushAnnotBuf();
+}
+
+function drawGrid() {
+  gridCtx.clearRect(0,0,gridCanvas.width,gridCanvas.height);
+  if (!state.cols||!state.rows) return;
+  const cw=bgCanvas.width/state.cols;
+  const ch=bgCanvas.height/state.rows;
+  const visCell=cw*state.zoom;
+  // Grid fades in smoothly between 4px and 14px cell screen size
+  const alpha=Math.max(0,Math.min(0.22,(visCell-4)/10*0.22));
+  if (alpha<=0.005) return;
+  gridCtx.strokeStyle=`rgba(255,255,255,${alpha.toFixed(3)})`;
+  gridCtx.lineWidth=0.5;
+  gridCtx.beginPath();
+  for (let c=0;c<=state.cols;c++) {
+    const x=Math.round(c*cw)+0.5;
+    gridCtx.moveTo(x,0); gridCtx.lineTo(x,gridCanvas.height);
+  }
+  for (let r=0;r<=state.rows;r++) {
+    const y=Math.round(r*ch)+0.5;
+    gridCtx.moveTo(0,y); gridCtx.lineTo(gridCanvas.width,y);
+  }
+  gridCtx.stroke();
+}
+
+// ══════════════════════════════════════════
+//  SMOOTH ZOOM
+// ══════════════════════════════════════════
+function applyTransform() {
+  viewport.style.transform=`translate(${state.panX}px,${state.panY}px) scale(${state.zoom})`;
+  document.getElementById('zoomBadge').textContent=Math.round(state.zoom*100)+'%';
+}
+
+function animateZoom() {
+  const EASE=0.13;
+  const dz=state.targetZoom-state.zoom;
+  const dx=state.targetPanX-state.panX;
+  const dy=state.targetPanY-state.panY;
+  if (Math.abs(dz)<0.0004&&Math.abs(dx)<0.15&&Math.abs(dy)<0.15) {
+    state.zoom=state.targetZoom;
+    state.panX=state.targetPanX; state.panY=state.targetPanY;
+    applyTransform(); drawGrid();
+    state.zoomAnimId=null; return;
+  }
+  state.zoom+=dz*EASE;
+  state.panX+=dx*EASE; state.panY+=dy*EASE;
+  applyTransform(); drawGrid();
+  state.zoomAnimId=requestAnimationFrame(animateZoom);
+}
+
+function setTargetZoom(newZ,px,py) {
+  newZ=Math.max(0.08,Math.min(24,newZ));
+  const zf=newZ/state.targetZoom;
+  state.targetPanX=px-zf*(px-state.targetPanX);
+  state.targetPanY=py-zf*(py-state.targetPanY);
+  state.targetZoom=newZ;
+  if (!state.zoomAnimId) state.zoomAnimId=requestAnimationFrame(animateZoom);
+}
+
+function fitToWindow() {
+  const ww=canvasWrap.clientWidth, wh=canvasWrap.clientHeight;
+  const z=Math.min(ww/bgCanvas.width, wh/bgCanvas.height)*0.98;
+  state.targetZoom=state.zoom=z;
+  state.targetPanX=state.panX=(ww-bgCanvas.width*z)/2;
+  state.targetPanY=state.panY=(wh-bgCanvas.height*z)/2;
+  applyTransform(); drawGrid();
+}
+
+// ══════════════════════════════════════════
+//  GRID STATE
+// ══════════════════════════════════════════
+function setupGrid(rows,cols,cellSize,existing,lat,lng) {
+  state.rows=rows; state.cols=cols; state.cellSize=cellSize;
+  state.originLat=lat??state.originLat;
+  state.originLng=lng??state.originLng;
+  state.cells=existing
+    ? existing.map(row=>Array.from(row))
+    : Array.from({length:rows},()=>new Array(cols).fill(-1));
+  // rebuild pixel cache if canvas already sized
+  if (annotW>0) buildCellPixCache();
+  document.getElementById('hRows').textContent=rows;
+  document.getElementById('hCols').textContent=cols;
+  document.getElementById('hCell').textContent=cellSize;
+}
+
+// ══════════════════════════════════════════
+//  PAINT  (pixel-buffer, RAF-batched)
+// ══════════════════════════════════════════
+function canvasCoordsFromEvent(e) {
+  const vpRect=viewport.getBoundingClientRect();
+  const cw=bgCanvas.width/state.cols;
+  const ch=bgCanvas.height/state.rows;
+  const x=(e.clientX-vpRect.left)/state.zoom;
+  const y=(e.clientY-vpRect.top)/state.zoom;
+  return {row:Math.floor(y/ch), col:Math.floor(x/cw)};
+}
+
+// Pending flush state — coalesce multiple paintCell calls into one putImageData
+let paintDirty = false;
+let paintRafId = null;
+
+function schedulePaintFlush() {
+  if (paintRafId) return;
+  paintRafId = requestAnimationFrame(()=>{
+    paintRafId = null;
+    if (paintDirty) { flushAnnotBuf(); paintDirty=false; }
+  });
+}
+
+function paintCell(row,col) {
+  if (!annotBuf) return;
+  const bs=state.brushSize-1;
+  const nv=state.isEraser?-1:state.currentBrush;
+  const rgba=nv>=0?COLOR_RGBA_TABLE[nv]:null;
+  for (let dr=-bs;dr<=bs;dr++) {
+    for (let dc=-bs;dc<=bs;dc++) {
+      const r=row+dr, c=col+dc;
+      if (r<0||r>=state.rows||c<0||c>=state.cols) continue;
+      if (state.cells[r][c]===nv) continue;
+      state.cells[r][c]=nv;
+      if (rgba) bufferFillCell(r,c,rgba);
+      else bufferClearCell(r,c);
+      paintDirty=true;
+    }
+  }
+  schedulePaintFlush();
+}
+
+// ══════════════════════════════════════════
+//  AUTO FILL
+//  4 классa: 0=дорога 1=трава 2=препятствие 3=здание
+//  + фильтр логотипов (насыщ. цветные мелкие пятна)
+//  + connected-components: мелкие зоны «здание» → дорога
+// ══════════════════════════════════════════
+async function autoFill() {
+  if (!state.img) return;
+  const prog=document.getElementById('progressWrap');
+  const pct=document.getElementById('progressPct');
+  prog.style.display='block'; pct.textContent='0%';
+
+  const off=document.createElement('canvas');
+  off.width=state.img.naturalWidth; off.height=state.img.naturalHeight;
+  const octx=off.getContext('2d');
+  octx.drawImage(state.img,0,0);
+  const imgW=off.width, imgH=off.height;
+  const cellW=imgW/state.cols, cellH=imgH/state.rows;
+  const d=octx.getImageData(0,0,imgW,imgH).data;
+
+  // ── Средний + max-насыщенность ячейки ──
+  function cellStats(cx,cy) {
+    const x0=Math.round(cx*cellW), y0=Math.round(cy*cellH);
+    const x1=Math.min(x0+Math.ceil(cellW),imgW);
+    const y1=Math.min(y0+Math.ceil(cellH),imgH);
+    let sr=0,sg=0,sb=0,maxS=0,n=0;
+    for (let y=y0;y<y1;y+=2) for (let x=x0;x<x1;x+=2) {
+      const i=(y*imgW+x)*4;
+      const r=d[i],g=d[i+1],b=d[i+2];
+      sr+=r; sg+=g; sb+=b; n++;
+      // насыщенность пикселя (быстрая формула)
+      const mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+      if (mx>0) maxS=Math.max(maxS,(mx-mn)/mx);
+    }
+    return n
+      ? {r:sr/n,g:sg/n,b:sb/n,maxS}
+      : {r:128,g:128,b:128,maxS:0};
+  }
+
+  // ── RGB -> HSV ──
+  function rgb2hsv({r,g,b}) {
+    r/=255; g/=255; b/=255;
+    const mx=Math.max(r,g,b),mn=Math.min(r,g,b),dv=mx-mn;
+    let h=0;
+    if (dv>0) {
+      if (mx===r) h=((g-b)/dv+6)%6;
+      else if (mx===g) h=(b-r)/dv+2;
+      else h=(r-g)/dv+4;
+      h*=60;
+    }
+    return {h,s:mx?dv/mx:0,v:mx};
+  }
+
+  // ── Предрасчёт ──
+  const stats=Array.from({length:state.rows},(_,r)=>
+    Array.from({length:state.cols},(_,c)=>cellStats(c,r))
+  );
+  const hsvGrid=stats.map(row=>row.map(rgb2hsv));
+  pct.textContent='20%'; await tick();
+
+  // ── Детектор логотипов/иконок ──
+  // Логотипы — ячейки с очень высокой насыщенностью отдельных пикселей
+  // при средней насыщенности, не характерной для трав/воды.
+  // Такие ячейки помечаем как «подозрение на логотип» и позже
+  // вернём их к классу соседей через медианный фильтр.
+  function isLogo(r,c) {
+    const {maxS,r:R,g:G,b:B}=stats[r][c];
+    const {s,v}=hsvGrid[r][c];
+    // Яркие насыщенные цвета НЕ характерные для карты (красный, синий, оранжевый иконок)
+    if (maxS>0.55&&s>0.35&&v>0.4) {
+      // Исключаем реальную воду (голубой) и траву (зелёный)
+      const {h}=hsvGrid[r][c];
+      if (h>=185&&h<=240&&s>0.18) return false; // вода
+      if (h>=65&&h<=170&&s>0.10) return false;  // трава
+      return true;
+    }
+    return false;
+  }
+
+  // ── Первичная классификация ──
+  // 0=дорога, 1=трава, 2=препятствие, 3=здание (предварительно)
+  function classify(h,s,v) {
+    const V=v*255;
+    // Вода — голубой насыщенный
+    if (s>0.18&&h>=185&&h<=240) return 2;
+    // Трава — зелёный
+    if (s>0.10&&h>=65&&h<=170) return 1;
+    // Тёмные — заборы, тени, тёмный асфальт
+    if (V<85) return 2;
+    // Здания на Яндекс-картах: светло-бежевые/тёплые
+    // Характерно: яркость высокая, тёплый оттенок (h в диапазоне ~15-55°), умеренная насыщ.
+    if (V>200&&s>=0.04&&s<0.20&&h>=15&&h<58) return 3;
+    // Очень светлые нейтральные серые — дорожное покрытие, тропинки, дворы
+    return 0;
+  }
+
+  const raw=Array.from({length:state.rows},(_,r)=>
+    Array.from({length:state.cols},(_,c)=>{
+      if (isLogo(r,c)) return -99; // временная метка логотипа
+      const {h,s,v}=hsvGrid[r][c];
+      return classify(h,s,v);
+    })
+  );
+  pct.textContent='40%'; await tick();
+
+  // ── Медианный фильтр 3×3 (1й проход) ──
+  // Заодно «лечит» логотипы (-99) — они получат класс соседей
+  function medianPass(src) {
+    const out=src.map(row=>[...row]);
+    for (let r=1;r<state.rows-1;r++) {
+      for (let c=1;c<state.cols-1;c++) {
+        const neigh=[];
+        for (let dr=-1;dr<=1;dr++) for (let dc=-1;dc<=1;dc++) {
+          const v=src[r+dr][c+dc];
+          if (v>=0) neigh.push(v); // пропускаем -99 при голосовании
+        }
+        if (!neigh.length) continue;
+        const freq={};
+        for (const v of neigh) freq[v]=(freq[v]||0)+1;
+        let bV=src[r][c]<0?0:src[r][c], bF=0;
+        for (const [v,f] of Object.entries(freq)) if (f>bF){bF=f;bV=+v;}
+        if (src[r][c]===-99||bF>=5) out[r][c]=bV;
+      }
+    }
+    return out;
+  }
+
+  let sm=medianPass(raw);
+  // Заменяем оставшиеся -99 (по краям) на дорогу
+  for (let r=0;r<state.rows;r++) for (let c=0;c<state.cols;c++)
+    if (sm[r][c]<0) sm[r][c]=0;
+
+  pct.textContent='60%'; await tick();
+
+  // ── Connected-components: удаляем мелкие зоны «здание» ──
+  // Здания на карте — крупные блоки. Маленькие изолированные зоны
+  // класса 3 (< MIN_BUILDING_SIZE ячеек) → переводим в дорогу (0).
+  const MIN_BUILDING_SIZE = Math.max(4, Math.round(state.rows*state.cols*0.0008));
+  const visited=Array.from({length:state.rows},()=>new Uint8Array(state.cols));
+
+  for (let r0=0;r0<state.rows;r0++) {
+    for (let c0=0;c0<state.cols;c0++) {
+      if (sm[r0][c0]!==3||visited[r0][c0]) continue;
+      // BFS flood fill
+      const queue=[[r0,c0]];
+      const region=[[r0,c0]];
+      visited[r0][c0]=1;
+      let head=0;
+      while (head<queue.length) {
+        const [r,c]=queue[head++];
+        for (const [dr,dc] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+          const nr=r+dr,nc=c+dc;
+          if (nr<0||nr>=state.rows||nc<0||nc>=state.cols) continue;
+          if (visited[nr][nc]||sm[nr][nc]!==3) continue;
+          visited[nr][nc]=1;
+          queue.push([nr,nc]);
+          region.push([nr,nc]);
+        }
+      }
+      // Маленькая зона → дорога
+      if (region.length<MIN_BUILDING_SIZE) {
+        for (const [r,c] of region) sm[r][c]=0;
+      }
+    }
+  }
+  pct.textContent='80%'; await tick();
+
+  // ── Второй медианный проход — сглаживаем после чистки ──
+  sm=medianPass(sm);
+  pct.textContent='95%'; await tick();
+
+  state.cells=sm;
+  drawAnnotations();
+  prog.style.display='none';
+}
+
+function tick(){return new Promise(r=>setTimeout(r,0));}
+
+// ══════════════════════════════════════════
+//  SAVE
+// ══════════════════════════════════════════
+function saveJSON() {
+  const cells=state.cells.map(row=>row.map(v=>v<0?0:v));
+  const obj={rows:state.rows,cols:state.cols,cellSize:state.cellSize,
+             origin:{lat:state.originLat,lng:state.originLng},cells};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));
+  a.download='map_annotation.json'; a.click();
+}
+
+// ══════════════════════════════════════════
+//  MODAL FLOW
+// ══════════════════════════════════════════
+document.getElementById('fileInput').addEventListener('change',e=>{
+  const file=e.target.files[0]; if (!file) return;
+  const img=new Image();
+  img.onload=()=>{
+    state.img=img;
+    document.getElementById('uploadModal').classList.add('hidden');
+    document.getElementById('modeModal').classList.remove('hidden');
+  };
+  img.src=URL.createObjectURL(file);
+});
+
+document.getElementById('jsonInput').addEventListener('change',e=>{
+  const file=e.target.files[0]; if (!file) return;
+  const fr=new FileReader();
+  fr.onload=ev=>{
+    try {
+      const data=JSON.parse(ev.target.result);
+      const lat=data.origin?.lat??0;
+      const lng=data.origin?.lng??0;
+      startEditor(data.rows,data.cols,data.cellSize||8,data.cells,lat,lng);
+    } catch {alert('Ошибка разбора JSON');}
+  };
+  fr.readAsText(file);
+});
+
+document.getElementById('btnNewGrid').addEventListener('click',()=>{
+  const rows=parseInt(document.getElementById('inputRows').value);
+  const cols=parseInt(document.getElementById('inputCols').value);
+  const cs=parseInt(document.getElementById('inputCellSize').value);
+  const lat=parseFloat(document.getElementById('inputLat').value)||0;
+  const lng=parseFloat(document.getElementById('inputLng').value)||0;
+  if (!rows||!cols||!cs) return;
+  startEditor(rows,cols,cs,null,lat,lng);
+});
+
+function startEditor(rows,cols,cellSize,existing,lat,lng) {
+  document.getElementById('modeModal').classList.add('hidden');
+  setupGrid(rows,cols,cellSize,existing,lat,lng);
+  initCanvases(state.img.naturalWidth,state.img.naturalHeight);
+  drawBg(); drawAnnotations(); drawGrid();
+  fitToWindow();
+}
+
+// ══════════════════════════════════════════
+//  BRUSH / ERASER
+// ══════════════════════════════════════════
+document.getElementById('brushList').addEventListener('click',e=>{
+  const btn=e.target.closest('.brush-btn'); if (!btn) return;
+  document.querySelectorAll('.brush-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  state.currentBrush=parseInt(btn.dataset.val);
+  state.isEraser=false;
+  canvasWrap.classList.remove('eraser-mode');
+});
+
+document.getElementById('eraserBtn').addEventListener('click',()=>{
+  document.querySelectorAll('.brush-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('eraserBtn').classList.add('active');
+  state.isEraser=true;
+  canvasWrap.classList.add('eraser-mode');
+});
+
+document.getElementById('brushSize').addEventListener('input',e=>{
+  state.brushSize=parseInt(e.target.value);
+  document.getElementById('brushSizeVal').textContent=e.target.value;
+});
+
+document.getElementById('overlayOpacity').addEventListener('input',e=>{
+  annotCanvas.style.opacity=parseInt(e.target.value)/100;
+  document.getElementById('overlayOpacityVal').textContent=e.target.value+'%';
+});
+
+// ══════════════════════════════════════════
+//  POINTER EVENTS
+// ══════════════════════════════════════════
+canvasWrap.addEventListener('pointerdown',e=>{
+  if (!state.img) return;
+  if (e.button===1||e.button===2||state.spaceHeld) {
+    state.isPanning=true;
+    state.lastPan={x:e.clientX,y:e.clientY};
+    canvasWrap.style.cursor='grabbing';
+    e.preventDefault(); return;
+  }
+  if (e.button===0) {
+    state.isPainting=true;
+    const {row,col}=canvasCoordsFromEvent(e);
+    paintCell(row,col);
+  }
+});
+
+canvasWrap.addEventListener('pointermove',e=>{
+  if (state.isPanning) {
+    state.panX+=e.clientX-state.lastPan.x;
+    state.panY+=e.clientY-state.lastPan.y;
+    state.targetPanX=state.panX; state.targetPanY=state.panY;
+    state.lastPan={x:e.clientX,y:e.clientY};
+    applyTransform(); return;
+  }
+  if (state.isPainting) {
+    const {row,col}=canvasCoordsFromEvent(e);
+    paintCell(row,col);
+  }});
+
+canvasWrap.addEventListener('pointerup',()=>{
+  state.isPainting=false;
+  if (state.isPanning) {
+    state.isPanning=false;
+    canvasWrap.style.cursor=state.isEraser?'cell':'crosshair';
+  }
+});
+canvasWrap.addEventListener('pointerleave',()=>{
+  state.isPainting=false; state.isPanning=false;
+  canvasWrap.style.cursor=state.isEraser?'cell':'crosshair';
+});
+canvasWrap.addEventListener('contextmenu',e=>e.preventDefault());
+
+// ══════════════════════════════════════════
+//  WHEEL ZOOM (smooth)
+// ══════════════════════════════════════════
+canvasWrap.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const f=e.deltaY<0?1.10:1/1.10;
+  const rect=canvasWrap.getBoundingClientRect();
+  setTargetZoom(state.targetZoom*f, e.clientX-rect.left, e.clientY-rect.top);
+},{passive:false});
+
+// ══════════════════════════════════════════
+//  KEYBOARD
+// ══════════════════════════════════════════
+document.addEventListener('keydown',e=>{
+  if (e.code==='Space'&&!e.repeat){state.spaceHeld=true;canvasWrap.style.cursor='grab';}
+  if (e.code==='KeyE') document.getElementById('eraserBtn').click();
+});
+document.addEventListener('keyup',e=>{
+  if (e.code==='Space'){
+    state.spaceHeld=false;
+    canvasWrap.style.cursor=state.isEraser?'cell':'crosshair';
+  }
+});
+
+// ══════════════════════════════════════════
+//  BUTTONS
+// ══════════════════════════════════════════
+document.getElementById('btnZoomIn').addEventListener('click',()=>{
+  setTargetZoom(state.targetZoom*1.35,canvasWrap.clientWidth/2,canvasWrap.clientHeight/2);
+});
+document.getElementById('btnZoomOut').addEventListener('click',()=>{
+  setTargetZoom(state.targetZoom/1.35,canvasWrap.clientWidth/2,canvasWrap.clientHeight/2);
+});
+document.getElementById('btnZoomFit').addEventListener('click',fitToWindow);
+document.getElementById('btnAutoFill').addEventListener('click',autoFill);
+document.getElementById('btnSave').addEventListener('click',saveJSON);
+document.getElementById('btnClear').addEventListener('click',()=>{
+  if (!state.rows) return;
+  if (!confirm('Очистить всю разметку?')) return;
+  state.cells=Array.from({length:state.rows},()=>new Array(state.cols).fill(-1));
+  drawAnnotations();
+});
+</script>
+</body>
+</html>
